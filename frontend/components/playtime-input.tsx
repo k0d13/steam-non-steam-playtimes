@@ -4,7 +4,10 @@ import { useCallback, useMemo, useState } from 'react';
 import { Steam } from 'steambrew-utils';
 import { logger } from '..';
 import { refresh as refreshLibraryApp } from '../renderers/library-app';
-import { refreshPlaytimes as refreshLibraryHome } from '../renderers/library-home';
+import {
+  invalidatePlaytime as invalidateLibraryPlaytime,
+  refreshPlaytimes as refreshLibraryHome,
+} from '../renderers/library-home';
 import rpc from '../rpc';
 
 const ms = createMs({
@@ -31,6 +34,7 @@ export function PlaytimeInput({ app }: { app: Steam.AppOverview }) {
       setSaveState('Saving...');
       const minutesForever = Math.round(playtimeMs / Time.Minute);
       await rpc.SetPlaytime(app.display_name, minutesForever);
+      invalidateLibraryPlaytime(app.display_name);
       app.minutes_playtime_forever = minutesForever;
       setSaveState('Saved');
     } catch (e) {

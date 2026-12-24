@@ -9,7 +9,15 @@ interface Playtime {
   lastPlayedAt: Date | null;
 }
 
-const playtimes = new Map<string, Playtime>();
+interface CachedPlaytime {
+  playtime: Playtime;
+  fetchedAt: number;
+}
+
+const PLAYTIME_CACHE_TTL_MS = 60_000;
+const playtimes = new Map<string, CachedPlaytime>();
+const playtimeGenerations = new Map<string, number>();
+const inFlightRefreshes = new Map<string, number>();
 
 function applyPlaytime(app: Steam.AppOverview, playtime: Playtime) {
   app.minutes_playtime_forever = playtime.minutesForever;
@@ -17,19 +25,47 @@ function applyPlaytime(app: Steam.AppOverview, playtime: Playtime) {
   app.rt_last_time_played = (playtime.lastPlayedAt?.getTime() ?? 0) / 1000;
 }
 
+export function invalidatePlaytime(appName: string) {
+  playtimeGenerations.set(appName, (playtimeGenerations.get(appName) ?? 0) + 1);
+  playtimes.delete(appName);
+}
+
 export async function refreshPlaytimes(apps: Steam.AppOverview[]) {
   if (apps.length === 0) return;
 
-  const timings = await rpc.GetPlaytimes(apps.map((app) => app.display_name));
-  for (let i = 0; i < apps.length; i++) {
-    const app = apps[i]!;
-    const playtime = timings[i]!;
-    playtimes.set(app.display_name, playtime);
-    applyPlaytime(app, playtime);
-  }
+  const requests = apps.flatMap((app) => {
+    const generation = playtimeGenerations.get(app.display_name) ?? 0;
+    if (inFlightRefreshes.get(app.display_name) === generation) return [];
 
-  // Re-submit restored totals so Steam recalculates library sorting with them.
-  Steam.CollectionStore.OnAppOverviewChange(apps);
+    inFlightRefreshes.set(app.display_name, generation);
+    return [{ app, generation }];
+  });
+  if (requests.length === 0) return;
+
+  try {
+    const timings = await rpc.GetPlaytimes(requests.map(({ app }) => app.display_name));
+    const refreshedApps: Steam.AppOverview[] = [];
+    for (let i = 0; i < requests.length; i++) {
+      const { app, generation } = requests[i]!;
+      if ((playtimeGenerations.get(app.display_name) ?? 0) !== generation) continue;
+
+      const playtime = timings[i]!;
+      playtimes.set(app.display_name, { playtime, fetchedAt: Date.now() });
+      applyPlaytime(app, playtime);
+      refreshedApps.push(app);
+    }
+
+    if (refreshedApps.length > 0) {
+      // Re-submit restored totals so Steam recalculates library sorting with them.
+      Steam.CollectionStore.OnAppOverviewChange(refreshedApps);
+    }
+  } finally {
+    for (const { app, generation } of requests) {
+      if (inFlightRefreshes.get(app.display_name) === generation) {
+        inFlightRefreshes.delete(app.display_name);
+      }
+    }
+  }
 }
 
 export function register() {
@@ -42,9 +78,12 @@ export function register() {
 
       const missingPlaytimes: Steam.AppOverview[] = [];
       for (const app of nonSteamApps) {
-        const playtime = playtimes.get(app.display_name);
-        if (playtime) applyPlaytime(app, playtime);
-        else missingPlaytimes.push(app);
+        const cached = playtimes.get(app.display_name);
+        if (cached) applyPlaytime(app, cached.playtime);
+
+        if (!cached || Date.now() - cached.fetchedAt >= PLAYTIME_CACHE_TTL_MS) {
+          missingPlaytimes.push(app);
+        }
       }
 
       if (missingPlaytimes.length > 0) {
