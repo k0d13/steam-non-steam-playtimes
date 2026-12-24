@@ -7,7 +7,10 @@ import {
   refresh as refreshLibraryApp,
   unpatch as unpatchLibraryApp,
 } from './renderers/library-app.js';
-import { register as registerLibraryHome } from './renderers/library-home.js';
+import {
+  refreshPlaytimes as refreshLibraryHome,
+  register as registerLibraryHome,
+} from './renderers/library-home.js';
 import rpc from './rpc.js';
 
 export { RPC } from './rpc.js';
@@ -38,7 +41,10 @@ export default async function OnPluginLoaded() {
         `Heartbeating non-steam app '${app.display_name}', pinging session '${instanceId}'`, //
         { app, instanceId },
       );
-      rpc.OnNonSteamAppHeartbeat(app, instanceId);
+      void rpc
+        .OnNonSteamAppHeartbeat(app, instanceId)
+        .then(() => refreshLibraryHome([app]))
+        .catch((e) => logger.debug('Failed to update library playtime', e));
       // Refresh the playtime shown on the app's library page, if it's open
       refreshLibraryApp(app.appid);
     });
@@ -48,7 +54,10 @@ export default async function OnPluginLoaded() {
         `Quitting non-steam app '${app.display_name}', ending session '${instanceId}'`, //
         { app, instanceId },
       );
-      rpc.OnNonSteamAppQuit(app, instanceId);
+      void rpc
+        .OnNonSteamAppQuit(app, instanceId)
+        .then(() => refreshLibraryHome([app]))
+        .catch((e) => logger.debug('Failed to update library playtime', e));
     });
   });
 
