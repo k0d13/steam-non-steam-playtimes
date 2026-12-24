@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Steam } from 'steambrew-utils';
 import { logger } from '..';
 import { refresh as refreshLibraryApp } from '../renderers/library-app';
+import { refreshPlaytimes as refreshLibraryHome } from '../renderers/library-home';
 import rpc from '../rpc';
 
 const ms = createMs({
@@ -41,6 +42,9 @@ export function PlaytimeInput({ app }: { app: Steam.AppOverview }) {
       }, 2000);
       // Re-render the playtime on the app's library page to instantly reflect the change
       refreshLibraryApp(app.appid);
+      void refreshLibraryHome([app]).catch((e) => {
+        logger.debug('Failed to update library playtime', e);
+      });
     }
   }, [app, playtimeMs]);
 
